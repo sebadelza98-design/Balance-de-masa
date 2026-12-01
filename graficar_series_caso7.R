@@ -5,7 +5,7 @@
 #
 # Entrada : Consolidado_Modelacion_Casos.csv
 #           (date, Caso_7_Modelado, ..., Caso_4_Modelado, SO2_obs_margarita)
-# Salida  : <carpeta_series>/<estacion>/Serie_<estacion>_<contaminante>_<sufijo>.png
+# Salida  : <carpeta_series>/Serie_<estacion>_<contaminante>_<sufijo>.png
 # =====================================================================
 
 library(readr)
@@ -17,9 +17,10 @@ library(ggplot2)
 # 1. PARAMETROS
 # =========================
 
-archivo_csv    <- "Consolidado_Modelacion_Casos.csv"  # ruta al CSV
-carpeta_series <- "Series_Tiempo"                     # carpeta de salida
-res_png        <- 1000                                # resolucion PNG (dpi)
+carpeta_proyecto <- "C:/Users/sebad/Desktop/Proyecto Chagres"
+archivo_csv      <- file.path(carpeta_proyecto, "Consolidado_Modelacion_Casos.csv")  # editar si el CSV esta en otra carpeta
+carpeta_series   <- carpeta_proyecto   # las figuras se guardan aqui (sin subcarpetas)
+res_png          <- 1000               # resolucion PNG (dpi)
 
 # =========================
 # 2. LECTURA DEL CSV
@@ -107,19 +108,14 @@ graficar_time_series <- function(df, cfg) {
     return(NA_character_)
   }
 
-  carpeta_estacion <- file.path(
-    carpeta_series,
-    cfg$estacion
-  )
-
   dir.create(
-    carpeta_estacion,
+    carpeta_series,
     recursive = TRUE,
     showWarnings = FALSE
   )
 
   archivo_png <- file.path(
-    carpeta_estacion,
+    carpeta_series,
     paste0(
       "Serie_",
       cfg$estacion,
