@@ -1,16 +1,17 @@
 # =====================================================================
 # SERIES DE TIEMPO SO2 - ESTACION MARGARITA (datos horarios 2023)
-#   Figura 1  : Caso 7 (modelado) vs Observado
-#   Figuras 2+: cada caso modelado vs Norma primaria SO2 (1 h)
-#   Excel     : % de horas sobre la norma primaria de 1 h, por caso
+#   Figuras vs Observado : Caso 7 y Escenario 8 Calibrado
+#   Figuras vs Norma     : cada caso/escenario vs Norma primaria SO2 (1 h)
+#   Excel                : % de horas sobre la norma primaria de 1 h
 #
-# Entrada : Consolidado_Modelacion_Casos.csv
-#           (date, Caso_7_Modelado, ..., Caso_4_Modelado, SO2_obs_margarita)
+# Entrada : Consolidado_Modelacion_Casos.xlsx (o .csv)
+#           date, Caso_<n>_Modelado, <columna con "Calibrado">, SO2_obs_margarita
 # Salida  : <carpeta_series>/Serie_<estacion>_<contaminante>_<sufijo>.png
 #           <carpeta_series>/Excedencias_SO2_Norma_Primaria_1h.xlsx
 # =====================================================================
 
 library(readr)
+library(readxl)
 library(dplyr)
 library(tidyr)
 library(ggplot2)
@@ -21,34 +22,64 @@ library(openxlsx)
 # =========================
 
 carpeta_proyecto <- "C:/Users/sebad/Desktop/Proyecto Chagres"
-archivo_csv      <- file.path(carpeta_proyecto, "Consolidado_Modelacion_Casos.csv")  # editar si el CSV esta en otra carpeta
+archivo_datos    <- file.path(carpeta_proyecto, "Consolidado_Modelacion_Casos.xlsx")  # .xlsx o .csv
 carpeta_series   <- carpeta_proyecto   # figuras y Excel se guardan aqui (sin subcarpetas)
 res_png          <- 1000               # resolucion PNG (dpi)
 
 # =========================
-# 2. LECTURA DEL CSV
+# 2. LECTURA DE DATOS (.xlsx o .csv)
 # =========================
 
-df <- read_csv(
-  archivo_csv,
-  col_types = cols(
-    date = col_character(),
-    .default = col_double()
-  ),
-  na = c("", "NA", "NaN")
-)
-
-# El CSV mezcla formatos de fecha (d/m/aaaa H:MM y dd-mm-aaaa HH:MM),
-# siempre en orden dia-mes-anio. Se unifican a POSIXct en UTC
-# (UTC evita huecos/duplicados por cambio de hora de verano).
-df <- df %>%
-  mutate(
-    date = as.POSIXct(
-      gsub("/", "-", trimws(date), fixed = TRUE),
-      format = "%d-%m-%Y %H:%M",
-      tz = "UTC"
-    )
+if (grepl("\\.xlsx?$", archivo_datos, ignore.case = TRUE)) {
+  n_col <- ncol(read_excel(archivo_datos, n_max = 0))
+  df    <- read_excel(archivo_datos, col_types = c("list", rep("numeric", n_col - 1)))
+} else {
+  df <- read_csv(
+    archivo_datos,
+    col_types = cols(
+      date = col_character(),
+      .default = col_double()
+    ),
+    na = c("", "NA", "NaN")
   )
+}
+
+# Fechas: celdas de texto dd-mm-aaaa HH:MM (dias 13-31) y celdas con formato
+# fecha (dias 1-12) en las que Excel invirtio dia y mes. Se prueban ambas
+# lecturas y se usa la que da una serie horaria continua.
+# UTC evita huecos/duplicados por cambio de hora de verano.
+
+convertir_fechas <- function(x, formato_celdas_fecha) {
+
+  texto <- vapply(
+    x,
+    function(v) {
+      if (inherits(v, "POSIXct")) {
+        format(v + 30, formato_celdas_fecha, tz = "UTC")   # +30 s: redondeo al minuto
+      } else {
+        as.character(v)
+      }
+    },
+    character(1)
+  )
+
+  as.POSIXct(
+    gsub("/", "-", trimws(texto), fixed = TRUE),
+    format = "%d-%m-%Y %H:%M",
+    tz = "UTC"
+  )
+}
+
+es_horaria <- function(f) !anyNA(f) && all(diff(as.numeric(f)) == 3600)
+
+fecha_invertida <- convertir_fechas(df$date, "%m-%d-%Y %H:%M")
+fecha_directa   <- convertir_fechas(df$date, "%d-%m-%Y %H:%M")
+
+df$date <- if (es_horaria(fecha_invertida) || !es_horaria(fecha_directa)) {
+  fecha_invertida
+} else {
+  fecha_directa
+}
 
 if (anyNA(df$date)) {
   stop(
@@ -57,16 +88,12 @@ if (anyNA(df$date)) {
   )
 }
 
-if (any(diff(as.numeric(df$date)) != 3600)) {
+if (!es_horaria(df$date)) {
   warning("La serie no es horaria continua: revisar el orden dia-mes de las fechas.")
 }
 
 fecha_inicio_graf <- min(df$date)
 fecha_fin_graf    <- max(df$date)
-
-# Columnas de casos modelados (Caso_<n>_Modelado), ordenadas por numero de caso
-casos <- grep("^Caso_[0-9]+_Modelado$", names(df), value = TRUE)
-casos <- casos[order(as.integer(gsub("\\D", "", casos)))]
 
 # =========================
 # 3. NORMA PRIMARIA SO2
@@ -87,7 +114,7 @@ norma_1h <- filter(normas_so2, periodo == "1 h")
 # =========================
 # 4. TIME SERIES - PUNTOS (con norma y banda P5-P95 opcionales)
 # =========================
-# cfg$variables    : vector con nombre (leyenda) = columna del CSV
+# cfg$variables    : vector con nombre (leyenda) = columna de datos
 # cfg$colores      : vector con nombre (leyenda) = color
 # cfg$normas       : NULL o data.frame con columnas valor y etiqueta (linea horizontal)
 # cfg$banda_p5_p95 : NULL o nombres (leyenda) de las series con banda P5-P95
@@ -96,7 +123,7 @@ graficar_time_series <- function(df, cfg) {
 
   faltan <- setdiff(unname(cfg$variables), names(df))
   if (length(faltan) > 0) {
-    warning("Columnas no encontradas en el CSV: ", paste(faltan, collapse = ", "))
+    warning("Columnas no encontradas en los datos: ", paste(faltan, collapse = ", "))
     return(NA_character_)
   }
 
@@ -266,47 +293,81 @@ graficar_time_series <- function(df, cfg) {
 }
 
 # =========================
-# 5. CONFIGURACION DE LAS FIGURAS
+# 5. SERIES MODELADAS Y CONFIGURACION DE LAS FIGURAS
 # =========================
 
 ylab_so2 <- expression(SO[2] ~ "(" * mu * "g/m"^3 * "N)")
 
-col_caso <- "#0072B2"
-col_obs  <- "#D55E00"
+col_mod <- "#0072B2"
+col_obs <- "#D55E00"
 
-# Figura 1: Caso 7 vs Observado
-cfg_caso7_obs <- list(
-  estacion     = "Margarita",
-  contaminante = "SO2",
-  sufijo       = "Caso7_vs_Observado",
-  variables    = c(
-    "Caso 7 (modelado)" = "Caso_7_Modelado",
-    "Observado"         = "SO2_obs_margarita"
-  ),
-  colores      = c(
-    "Caso 7 (modelado)" = col_caso,
-    "Observado"         = col_obs
-  ),
-  ylab         = ylab_so2,
-  normas       = NULL,
-  banda_p5_p95 = NULL   # ej.: "Observado" para dibujar su banda P5-P95
+# Casos: columnas Caso_<n>_Modelado, ordenadas por numero de caso
+casos <- grep("^Caso_[0-9]+_Modelado$", names(df), value = TRUE)
+casos <- casos[order(as.integer(gsub("\\D", "", casos)))]
+
+series_mod <- tibble(
+  columna  = casos,
+  etiqueta = paste("Caso", gsub("\\D", "", casos)),
+  sufijo   = paste0("Caso", gsub("\\D", "", casos))
 )
 
-# Figuras 2+: un cfg por caso, cada uno vs norma primaria SO2 (1 h)
-cfg_caso_norma <- function(columna) {
+# Escenario 8 Calibrado: columna cuyo nombre contenga "calibrad"
+# (ej.: Escenario_8_Calibrado, Caso_8_Calibrado)
+col_esc8 <- grep("calibrad", names(df), ignore.case = TRUE, value = TRUE)[1]
 
-  n       <- gsub("\\D", "", columna)
-  leyenda <- paste0("Caso ", n, " (modelado)")
+if (is.na(col_esc8)) {
+  warning("No se encontro la columna del Escenario 8 Calibrado (nombre con 'Calibrado'): se omite.")
+} else {
+  series_mod <- bind_rows(
+    series_mod,
+    tibble(
+      columna  = col_esc8,
+      etiqueta = "Escenario 8 Calibrado",
+      sufijo   = "Escenario8_Calibrado"
+    )
+  )
+}
+
+# Serie modelada vs Observado
+cfg_vs_obs <- function(columna, etiqueta, sufijo) {
+
+  leyenda <- paste0(etiqueta, " (modelado)")
 
   list(
     estacion     = "Margarita",
     contaminante = "SO2",
-    sufijo       = paste0("Caso", n, "_vs_Norma_Primaria"),
+    sufijo       = paste0(sufijo, "_vs_Observado"),
+    variables    = setNames(c(columna, "SO2_obs_margarita"), c(leyenda, "Observado")),
+    colores      = setNames(c(col_mod, col_obs), c(leyenda, "Observado")),
+    ylab         = ylab_so2,
+    normas       = NULL,
+    banda_p5_p95 = NULL   # ej.: "Observado" para dibujar su banda P5-P95
+  )
+}
+
+# Serie modelada vs norma primaria SO2 (1 h)
+cfg_vs_norma <- function(columna, etiqueta, sufijo) {
+
+  leyenda <- paste0(etiqueta, " (modelado)")
+
+  list(
+    estacion     = "Margarita",
+    contaminante = "SO2",
+    sufijo       = paste0(sufijo, "_vs_Norma_Primaria"),
     variables    = setNames(columna, leyenda),
-    colores      = setNames(col_caso, leyenda),
+    colores      = setNames(col_mod, leyenda),
     ylab         = ylab_so2,
     normas       = norma_1h,
     banda_p5_p95 = NULL   # ej.: leyenda, para dibujar su banda P5-P95
+  )
+}
+
+# Grafica cada fila de una tabla de series con la configuracion indicada
+graficar_series <- function(tabla, cfg_fun) {
+  vapply(
+    seq_len(nrow(tabla)),
+    function(i) graficar_time_series(df, cfg_fun(tabla$columna[i], tabla$etiqueta[i], tabla$sufijo[i])),
+    character(1)
   )
 }
 
@@ -314,13 +375,11 @@ cfg_caso_norma <- function(columna) {
 # 6. EJECUCION - FIGURAS
 # =========================
 
+series_vs_obs <- filter(series_mod, sufijo %in% c("Caso7", "Escenario8_Calibrado"))
+
 archivos_png <- c(
-  graficar_time_series(df, cfg_caso7_obs),
-  sapply(
-    casos,
-    function(columna) graficar_time_series(df, cfg_caso_norma(columna)),
-    USE.NAMES = FALSE
-  )
+  graficar_series(series_vs_obs, cfg_vs_obs),
+  graficar_series(series_mod,    cfg_vs_norma)
 )
 
 print(archivos_png)
@@ -340,7 +399,7 @@ percentil_ds104 <- function(x, q = 0.99) {
 }
 
 series_tabla <- c(
-  setNames(casos, paste("Caso", gsub("\\D", "", casos))),
+  setNames(series_mod$columna, series_mod$etiqueta),
   "Observado (Margarita)" = "SO2_obs_margarita"
 )
 
