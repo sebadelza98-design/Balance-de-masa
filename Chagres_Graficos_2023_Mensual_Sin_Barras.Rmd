@@ -9,6 +9,7 @@
 #           (date, Caso_7_Modelado, ..., Caso_4_Modelado, SO2_obs_margarita, E_8_Calibrado)
 # Salida  : <carpeta_series>/Serie_Margarita_SO2_Mensual_<serie>_vs_Observado.png
 #           <carpeta_series>/Serie_Margarita_SO2_Mensual_Todas_las_Series.png
+#           <carpeta_series>/Serie_Margarita_SO2_Mensual_Caso<n>_vs_Escenario8_vs_Observado.png
 #           <carpeta_series>/Resumen_Mensual_SO2.xlsx
 #           <carpeta_series>/Excedencias_SO2_Norma_Primaria_1h.xlsx
 # =====================================================================
@@ -313,6 +314,29 @@ archivo_png_todas <- file.path(carpeta_series,
 ggsave(archivo_png_todas, plot = grafico_todas, width = 10, height = 5.5, units = "in",
        dpi = res_png, bg = "white")
 print(archivo_png_todas)
+
+# =========================
+# 6c. FIGURAS CASO vs ESCENARIO 8 CALIBRADO vs OBSERVADO
+# =========================
+# Una imagen por cada Caso_<n>_Modelado, con el Escenario 8 Calibrado y el
+# Observado en el mismo cuadro.
+col_esc8_graf <- "#009E73"
+etiqueta_esc8 <- "Escenario 8 Calibrado (modelado)"
+
+cfg_caso_esc8_obs <- function(columna, etiqueta, sufijo) {
+  leyenda <- paste0(etiqueta, " (modelado)")
+  list(estacion = "Margarita", contaminante = "SO2",
+       sufijo = paste0(sufijo, "_vs_Escenario8_vs_Observado"),
+       variables = setNames(c(columna, col_esc8, "SO2_obs_margarita"),
+                            c(leyenda, etiqueta_esc8, "Observado")),
+       colores = setNames(c(col_caso, col_esc8_graf, col_obs),
+                          c(leyenda, etiqueta_esc8, "Observado")),
+       ylab = ylab_so2)
+}
+
+solo_casos <- filter(series_mod, columna != col_esc8)
+archivos_png_caso_esc8 <- graficar_series(solo_casos, cfg_caso_esc8_obs)
+print(archivos_png_caso_esc8)
 
 write.xlsx(resumen_mensual, file.path(carpeta_series, "Resumen_Mensual_SO2.xlsx"), overwrite = TRUE)
 
